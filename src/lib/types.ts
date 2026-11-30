@@ -29,6 +29,8 @@ export interface InventoryItem {
     /** Product image URLs, first one is the main image */
     images?: string[] | null;
     requires_expiration?: boolean;
+    /** One unit's weight in pounds, when ScanPower has it */
+    weight_lb?: number | null;
   };
 }
 
@@ -112,6 +114,8 @@ export interface BoxTagItem {
   image_url?: string | null;
   /** Amazon ASIN (ScanPower's external_id), copied from inventory when packed */
   asin?: string | null;
+  /** One unit's weight in pounds, copied from inventory when packed */
+  unit_weight_lb?: number | null;
 }
 
 export interface BoxTagEvent {
