@@ -140,6 +140,7 @@ export const boxTagStore = {
       ...b,
       status: "shipped",
       shipment_id: shipment.shipment_id,
+      shipment_box_id: boxId,
       location_id: null,
       history: [
         ...b.history,
@@ -151,6 +152,18 @@ export const boxTagStore = {
           }`,
         },
       ],
+    }));
+  },
+
+  /** Back to Not put away after its box was deleted from the shipment. */
+  async takeOutOfShipment(id: string, note: string) {
+    return update(id, (b) => ({
+      ...b,
+      status: "packed",
+      shipment_id: null,
+      shipment_box_id: null,
+      location_id: null,
+      history: [...b.history, { at: now(), type: "unshipped", note }],
     }));
   },
 

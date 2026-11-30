@@ -81,6 +81,9 @@ function apply(shelves: Shelves, call: ApiCall) {
 const pause = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 let nextBoxId = 5001;
 
+/** Boxes added in the demo, so they can be taken out again. */
+const addedBoxes: Record<string, { shipmentId: string; items: { sku: string; quantity: number }[] }> = {};
+
 /** Products already boxed in each demo shipment; boxes added in the demo are added here. */
 const boxedInShipment: Record<string, { sku: string; quantity: number }[]> = {
   FBA17XK2M9Q: [
@@ -163,13 +166,24 @@ export const mockScanPower: ScanPowerSource = {
     return boxedInShipment[shipmentId] ?? [];
   },
 
+  async removeBoxFromShipment(shipmentBoxId) {
+    await pause(300);
+    const added = addedBoxes[shipmentBoxId];
+    if (!added) throw new Error(`Box ${shipmentBoxId} was not found in the demo shipments`);
+    const shipment = shipments.find((s) => s.shipment_id === added.shipmentId);
+    if (shipment) shipment.box_count = Math.max(0, shipment.box_count - 1);
+    boxedInShipment[added.shipmentId] = (boxedInShipment[added.shipmentId] ?? []).filter(
+      (i) => !added.items.includes(i),
+    );
+    delete addedBoxes[shipmentBoxId];
+  },
+
   async addBoxToShipment(tag, shipment) {
     await pause(400);
     shipment.box_count += 1;
-    boxedInShipment[shipment.shipment_id] = [
-      ...(boxedInShipment[shipment.shipment_id] ?? []),
-      ...tag.items.map(({ sku, quantity }) => ({ sku, quantity })),
-    ];
+    const items = tag.items.map(({ sku, quantity }) => ({ sku, quantity }));
+    boxedInShipment[shipment.shipment_id] = [...(boxedInShipment[shipment.shipment_id] ?? []), ...items];
+    addedBoxes[String(nextBoxId)] = { shipmentId: shipment.shipment_id, items };
     return String(nextBoxId++);
   },
 };

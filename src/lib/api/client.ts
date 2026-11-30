@@ -40,6 +40,8 @@ export interface ScanPowerSource {
   sendLocationCalls(calls: ApiCall[]): Promise<void>;
   /** Creates the shipment box and its items. Returns the new box_id. */
   addBoxToShipment(tag: BoxTag, shipment: AzShipment): Promise<string>;
+  /** Deletes one box from its shipment. */
+  removeBoxFromShipment(shipmentBoxId: string): Promise<void>;
 }
 
 const source: ScanPowerSource = MODE === "live" ? liveScanPower : mockScanPower;
@@ -92,6 +94,27 @@ export const api = {
   },
 
   /**
+   * Takes a box back out of a shipment that is still being built: deletes its
+   * box in ScanPower, then puts the BoxTag record back to Not put away.
+   */
+  async takeOutOfShipment(id: string) {
+    const tag = await boxTagStore.get(id);
+    if (!tag) throw new Error(`Box ${id} was not found`);
+    if (tag.status !== "shipped" || !tag.shipment_id) throw new Error(`Box ${id} isn’t in a shipment`);
+    const shipmentBoxId = shipmentBoxIdOf(tag);
+    if (!shipmentBoxId) throw new Error("BoxTag doesn’t know this box’s number in the shipment.");
+    const open = await source.listOpenShipments();
+    if (!open.some((s) => s.shipment_id === tag.shipment_id)) {
+      throw new Error("This shipment is no longer being built, so its boxes can’t be changed here.");
+    }
+    await source.removeBoxFromShipment(shipmentBoxId);
+    return boxTagStore.takeOutOfShipment(
+      id,
+      `Taken out of ${tag.shipment_id} (box ${shipmentBoxId} deleted in ScanPower)`,
+    );
+  },
+
+  /**
    * Marks the box Unpacked and, for a box at a location, updates ScanPower to
    * match where its items went: left there, moved to another location, or
    * taken out of stock. If ScanPower refuses, the box stays as it was.
@@ -139,5 +162,13 @@ function bind(s: ScanPowerSource): ScanPowerSource {
     listItemLocations: s.listItemLocations.bind(s),
     sendLocationCalls: s.sendLocationCalls.bind(s),
     addBoxToShipment: s.addBoxToShipment.bind(s),
+    removeBoxFromShipment: s.removeBoxFromShipment.bind(s),
   };
+}
+
+/** ScanPower's box number for a shipped box; older records only have it in their history. */
+export function shipmentBoxIdOf(tag: BoxTag) {
+  if (tag.shipment_box_id) return tag.shipment_box_id;
+  const note = [...tag.history].reverse().find((h) => h.type === "shipped")?.note ?? "";
+  return note.match(/ as box (\d+)/)?.[1] ?? null;
 }
