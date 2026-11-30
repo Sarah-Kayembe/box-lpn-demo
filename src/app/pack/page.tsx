@@ -16,8 +16,15 @@ import { api } from "@/lib/api/client";
 import { createPackTemplateBody } from "@/lib/api/payloads";
 import { matchesBarcode } from "@/lib/api/scanpower-inventory";
 import { saveFnskuPrint } from "@/lib/fnsku-print";
-import { matchPackTemplate, WEIGHT_TOLERANCE_LB, type MatchResult } from "@/lib/pack-template-match";
-import type { BoxTagItem, InventoryItem, NewPackTemplate, PackTemplate, UnitOfMeasurement } from "@/lib/types";
+import {
+  matchPackTemplate,
+  sameSize,
+  templatesForProducts,
+  WEIGHT_TOLERANCE_LB,
+  type MatchResult,
+} from "@/lib/pack-template-match";
+import Link from "next/link";
+import type { BoxTag, BoxTagItem, InventoryItem, NewPackTemplate, PackTemplate, UnitOfMeasurement } from "@/lib/types";
 
 type Line = BoxTagItem & { requiresExpiration: boolean };
 
@@ -45,11 +52,21 @@ export default function PackPage() {
     before: { dims: { length: string; width: string; height: string }; weight: string };
   } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  // Sealed boxes, so scanning a box label on this page can be recognized
+  const [boxes, setBoxes] = useState<BoxTag[]>([]);
+  const [scanNotice, setScanNotice] = useState<
+    | { kind: "box"; id: string; known: boolean }
+    | { kind: "maybeBox"; sku: string; title: string; boxId: string; units: number }
+    | null
+  >(null);
+  // A template the packer chose to link even though the weight is off
+  const [acceptedId, setAcceptedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.listPackTemplates().then(setTemplates);
+    api.listBoxTags().then(setBoxes).catch(() => {});
     searchRef.current?.focus();
   }, []);
 
@@ -90,6 +107,15 @@ export default function PackPage() {
   function onScan(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key !== "Enter") return;
     const code = search.trim().toUpperCase();
+
+    // A box label (its ID barcode, or the QR link to its page) is not a product
+    const boxId = code.match(/BT-\d+/)?.[0];
+    if (boxId) {
+      setScanNotice({ kind: "box", id: boxId, known: boxes.some((b) => b.box_tag_id === boxId) });
+      setSearch("");
+      return;
+    }
+
     const exact = results.find(
       (i) =>
         i.sku.toUpperCase() === code ||
@@ -101,7 +127,36 @@ export default function PackPage() {
     if (match) {
       addItem(match);
       setSearch("");
+      // A single-SKU box label carries the product's FNSKU, so this may have been a whole box
+      const sealed =
+        match.fnsku?.toUpperCase() === code
+          ? boxes.find(
+              (b) =>
+                (b.status === "packed" || b.status === "stored") &&
+                b.items.length === 1 &&
+                b.items[0].sku === match.sku,
+            )
+          : undefined;
+      setScanNotice(
+        sealed
+          ? {
+              kind: "maybeBox",
+              sku: match.sku,
+              title: match.product.title,
+              boxId: sealed.box_tag_id,
+              units: sealed.items[0].quantity,
+            }
+          : null,
+      );
     }
+  }
+
+  /** Takes back the one unit a box-label scan added. */
+  function undoOneUnit(sku: string) {
+    setLines((current) =>
+      current.map((l) => (l.sku === sku ? { ...l, quantity: l.quantity - 1 } : l)).filter((l) => l.quantity > 0),
+    );
+    setScanNotice(null);
   }
 
   function removeLine(sku: string) {
@@ -119,7 +174,8 @@ export default function PackPage() {
     if (!t) return;
     const before = { dims, weight };
     setDims({ length: String(t.length), width: String(t.width), height: String(t.height) });
-    if (t.weight) setWeight(String(t.weight));
+    // The weight comes from the scale, not the template; the hint under Weight says what to expect
+    setWeight("");
 
     const items = await api.listPackTemplateItems(id);
     const added = items.map(({ sku, quantity }) => ({ sku, quantity }));
@@ -206,6 +262,14 @@ export default function PackPage() {
     [dims, weight, lines, templates],
   );
 
+  // Templates holding exactly these products, offered before the size is typed
+  const fits = templatesForProducts(lines, templates);
+  const dimsNow = [num(dims.length), num(dims.width), num(dims.height)];
+  const sizeTyped = dimsNow.every((n) => n !== null);
+  const fitHere = sizeTyped
+    ? fits.find((t) => sameSize(dimsNow as number[], [t.length, t.width, t.height]))
+    : undefined;
+
   // What a new template would be, built from this box
   const newTemplate: NewPackTemplate = {
     pack_template_name: lines.length
@@ -282,7 +346,12 @@ export default function PackPage() {
           image_url: l.image_url ?? null,
           asin: l.asin ?? null,
         })),
-        pack_template_id: match.kind === "match" ? match.template.pack_template_id : templateId || null,
+        pack_template_id:
+          match.kind === "match"
+            ? match.template.pack_template_id
+            : match.kind === "weightOff" && acceptedId === match.template.pack_template_id
+              ? acceptedId
+              : templateId || null,
         length: num(dims.length),
         width: num(dims.width),
         height: num(dims.height),
@@ -324,6 +393,37 @@ export default function PackPage() {
             onKeyDown={onScan}
             autoComplete="off"
           />
+          {scanNotice?.kind === "box" && (
+            <div className="mt-3">
+              <Alert tone="info" title={`That’s box ${scanNotice.id}`} onClose={() => setScanNotice(null)}>
+                {scanNotice.known
+                  ? "It’s already sealed, so nothing was added. Scan the products themselves to pack them."
+                  : "That’s a box label, not a product, so nothing was added."}
+                {scanNotice.known && (
+                  <Link
+                    href={`/boxes/${scanNotice.id}`}
+                    className="ml-2 font-bold text-navy underline underline-offset-2"
+                  >
+                    Open box
+                  </Link>
+                )}
+              </Alert>
+            </div>
+          )}
+          {scanNotice?.kind === "maybeBox" && (
+            <div className="mt-3">
+              <Alert tone="warning" title={`Added 1 × ${scanNotice.title}`} onClose={() => setScanNotice(null)}>
+                If you scanned the label of box {scanNotice.boxId} ({scanNotice.units}{" "}
+                {scanNotice.units === 1 ? "unit" : "units"}) instead of a single item, undo this.
+                <button
+                  className="ml-2 font-bold text-navy underline underline-offset-2"
+                  onClick={() => undoOneUnit(scanNotice.sku)}
+                >
+                  Undo
+                </button>
+              </Alert>
+            </div>
+          )}
           <ul className="mt-4 max-h-[460px] divide-y divide-line overflow-y-auto">
             {results.map((inv) => {
               const inBox = lines.find((l) => l.sku === inv.sku)?.quantity ?? 0;
@@ -439,15 +539,15 @@ export default function PackPage() {
                   ))}
                 </select>
                 <p className="mt-1.5 text-sm text-navy-soft">
-                  Templates from boxes you packed before. Fills in the products, size and weight.
+                  Templates from boxes you packed before. Fills in the products and size.
                 </p>
               </div>
               {applied && (
                 <div className="mt-3">
                   <Alert tone="info" title={`Template “${applied.name}” applied`} onClose={() => setApplied(null)}>
                     {applied.added.length
-                      ? `Added ${applied.added.reduce((sum, a) => sum + a.quantity, 0)} units and set the size and weight. Adjust anything that's different in this box.`
-                      : "Set the size and weight."}
+                      ? `Added ${applied.added.reduce((sum, a) => sum + a.quantity, 0)} units and set the size. Weigh the box, and adjust anything that's different.`
+                      : "Set the size. Weigh the box."}
                     <span className="mt-1 flex flex-wrap gap-x-4">
                       {applied.added.length > 0 && (
                         <button className="font-bold text-navy underline underline-offset-2" onClick={keepSizeOnly}>
@@ -548,6 +648,33 @@ export default function PackPage() {
               )}
 
               <h3 className="mt-6 text-[15px] font-bold">Box size and weight</h3>
+              {fits.length > 0 && !fitHere && (
+                <div className="mt-2 space-y-2">
+                  {fits.slice(0, 3).map((t) => (
+                    <div
+                      key={t.pack_template_id}
+                      className="flex flex-wrap items-center gap-3 rounded-[4px] border border-l-4 border-sky-brand border-l-navy bg-sky-soft px-4 py-3"
+                    >
+                      <div className="min-w-[12rem] flex-1">
+                        <p className="font-bold">“{t.pack_template_name}” fits these products</p>
+                        <p className="text-sm text-navy-soft">
+                          {t.length} × {t.width} × {t.height} in{t.weight ? `, about ${t.weight} lb` : ""}
+                        </p>
+                      </div>
+                      <button
+                        className="btn-ghost btn-sm"
+                        onClick={() => {
+                          setTemplateId("");
+                          setSizeId("");
+                          setDims({ length: String(t.length), width: String(t.width), height: String(t.height) });
+                        }}
+                      >
+                        Use this size
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="mt-2">
                 <label className="label" htmlFor="box-size">
                   Use a saved box size <span className="font-normal text-navy-soft">(optional)</span>
@@ -604,6 +731,11 @@ export default function PackPage() {
                     value={weight}
                     onChange={(e) => setWeight(e.target.value)}
                   />
+                  {fitHere?.weight != null && !num(weight) && (
+                    <p className="mt-1 text-xs font-semibold text-navy">
+                      Weigh the box. “{fitHere.pack_template_name}” expects about {fitHere.weight} lb.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="label" htmlFor="notes">
@@ -636,7 +768,14 @@ export default function PackPage() {
                 </p>
               ))}
 
-              <TemplateMatch match={match} draft={newTemplate} onSave={saveTemplate} />
+              <TemplateMatch
+                match={match}
+                draft={newTemplate}
+                onSave={saveTemplate}
+                weight={num(weight)}
+                acceptedId={acceptedId}
+                onAccept={setAcceptedId}
+              />
 
               <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-line pt-4">
                 <p className={`min-w-[14rem] flex-1 text-sm ${blocked ? "font-semibold text-red-deep" : "text-navy-soft"}`}>
@@ -679,13 +818,57 @@ function TemplateMatch({
   match,
   draft,
   onSave,
+  weight,
+  acceptedId,
+  onAccept,
 }: {
   match: MatchResult;
   draft: NewPackTemplate;
   onSave: (template: NewPackTemplate) => Promise<PackTemplate>;
+  weight: number | null;
+  acceptedId: string | null;
+  onAccept: (id: string | null) => void;
 }) {
   const [saved, setSaved] = useState<PackTemplate | null>(null);
+  const [showSave, setShowSave] = useState(false);
   if (match.kind === "empty") return null;
+
+  if (match.kind === "weightOff") {
+    const t = match.template;
+    const linked = acceptedId === t.pack_template_id;
+    return (
+      <div role="status" className="mt-5 rounded-[4px] border border-l-4 border-butter-edge bg-butter-soft px-4 py-3">
+        <p className="font-bold text-butter-ink">
+          {linked ? `Linked to “${t.pack_template_name}”` : `Weight differs from “${t.pack_template_name}”`}
+        </p>
+        <p className="text-sm text-navy-soft">
+          {linked
+            ? `The box keeps its own weight (${weight} lb). That’s what goes to Amazon.`
+            : `Same products and size, but it expects about ${t.weight} lb and this box is ${weight} lb. Check nothing is missing.`}
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          {linked ? (
+            <button className="text-sm font-bold text-navy underline underline-offset-2" onClick={() => onAccept(null)}>
+              Unlink
+            </button>
+          ) : (
+            <button className="btn-primary btn-sm" onClick={() => onAccept(t.pack_template_id)}>
+              Use “{t.pack_template_name}” anyway
+            </button>
+          )}
+          {!linked && !showSave && (
+            <button className="text-sm font-semibold text-navy underline underline-offset-2" onClick={() => setShowSave(true)}>
+              Save as a new template instead
+            </button>
+          )}
+        </div>
+        {saved && <p className="mt-2 text-sm font-bold">Saved “{saved.pack_template_name}”.</p>}
+        {!linked && showSave && (
+          <SaveTemplateForm draft={draft} onSave={async (n) => setSaved({ ...(await onSave(n)), items: n.items })} />
+        )}
+      </div>
+    );
+  }
 
   if (match.kind === "incomplete") {
     return (
