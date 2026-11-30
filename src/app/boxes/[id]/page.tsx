@@ -303,6 +303,21 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
                   <span className="font-mono font-semibold text-navy">{box.shipment_id}</span>.
                 </p>
                 {notice("ship")}
+                {shipments.some((s) => s.shipment_id === box.shipment_id) && (
+                  <TakeOutOfShipment
+                    boxId={box.box_tag_id}
+                    onTakeOut={async () => {
+                      setBox(await api.takeOutOfShipment(box.box_tag_id));
+                      api.listOpenShipments().then(setShipments);
+                      setMessage({
+                        at: "location",
+                        tone: "ok",
+                        title: "Taken out of the shipment",
+                        text: "The box was deleted from the shipment in ScanPower. It’s back to Not put away here.",
+                      });
+                    }}
+                  />
+                )}
               </>
             ) : (
               <>
@@ -589,6 +604,74 @@ function UnpackedSummary({ note }: { note?: { at: string; note: string } }) {
 type Choice = "stay" | "move" | "remove";
 
 /** Unpacking asks where the items went, then needs the box ID typed in, so nobody does it by accident. */
+/**
+ * For a box in a shipment that's still being built: deletes its box in
+ * ScanPower after the box ID is typed in.
+ */
+function TakeOutOfShipment({ boxId, onTakeOut }: { boxId: string; onTakeOut: () => Promise<void> }) {
+  const [confirming, setConfirming] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ready = typed.trim().toUpperCase() === boxId;
+
+  if (!confirming) {
+    return (
+      <div className="mt-4 border-t border-line pt-4">
+        <p className="text-sm text-navy-soft">This shipment is still being built, so the box can be taken back out.</p>
+        <button className="btn-danger-ghost btn-sm mt-2" onClick={() => setConfirming(true)}>
+          Take out of shipment…
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-4 rounded-[4px] border-2 border-red-deep bg-red-soft p-4">
+      <p className="text-sm font-bold text-navy">This deletes the box from the shipment in ScanPower.</p>
+      <label className="mt-2 block text-sm text-navy" htmlFor="confirm-unship">
+        To confirm, type <span className="font-mono font-bold">{boxId}</span>
+        <Required />
+      </label>
+      <input
+        id="confirm-unship"
+        className="input mt-1.5 font-mono"
+        autoComplete="off"
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+      />
+      {error && <p className="mt-2 text-sm font-semibold text-red-deep">{error}</p>}
+      <div className="mt-3 flex gap-2">
+        <button
+          className="btn-ghost btn-sm flex-1"
+          onClick={() => {
+            setConfirming(false);
+            setTyped("");
+            setError(null);
+          }}
+        >
+          Cancel
+        </button>
+        <button
+          className="btn-danger btn-sm flex-1"
+          disabled={!ready || working}
+          onClick={async () => {
+            setWorking(true);
+            setError(null);
+            try {
+              await onTakeOut();
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "Please try again.");
+              setWorking(false);
+            }
+          }}
+        >
+          {working ? "Taking out…" : "Take out of shipment"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function UnpackBox({
   boxId,
   where,

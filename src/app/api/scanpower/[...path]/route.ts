@@ -41,6 +41,10 @@ async function forward(req: NextRequest, path: string[]) {
   if (!ALLOWED.some((rule) => rule.test(joined))) {
     return NextResponse.json({ errors: [{ message: "Path not allowed" }] }, { status: 403 });
   }
+  // Deleting is allowed for one thing only: a single shipment box
+  if (req.method === "DELETE" && !/^v3\/az-box\/\d+$/.test(joined)) {
+    return NextResponse.json({ errors: [{ message: "Delete not allowed here" }] }, { status: 403 });
+  }
 
   try {
     const url = `${BASE}/${joined}${req.nextUrl.search}`;
@@ -50,7 +54,7 @@ async function forward(req: NextRequest, path: string[]) {
         Authorization: `Bearer ${await getToken()}`,
         "Content-Type": "application/json",
       },
-      body: req.method === "GET" ? undefined : await req.text(),
+      body: req.method === "GET" || req.method === "DELETE" ? undefined : await req.text(),
       cache: "no-store",
     });
     const text = await res.text();
@@ -75,5 +79,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   return forward(req, (await ctx.params).path);
 }
 export async function PATCH(req: NextRequest, ctx: Ctx) {
+  return forward(req, (await ctx.params).path);
+}
+export async function DELETE(req: NextRequest, ctx: Ctx) {
   return forward(req, (await ctx.params).path);
 }
