@@ -8,6 +8,7 @@ import { IS_DEMO } from "@/lib/mode";
 import { Required } from "@/components/Required";
 import { measure, missingForShipping, sizeProblems, sizeWarnings } from "@/lib/box-size";
 import { MeasureInput } from "@/components/MeasureInput";
+import { notInShipment, shipmentFit } from "@/lib/shipment-fit";
 import { daysText, expiryAlert, TOO_CLOSE_DAYS } from "@/lib/expiry";
 import { ProductThumb } from "@/components/ProductThumb";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -29,6 +30,20 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
   const [shipments, setShipments] = useState<AzShipment[]>([]);
   const [locationId, setLocationId] = useState("");
   const [shipmentId, setShipmentId] = useState("");
+  // Products already boxed in the chosen shipment, loaded when it's picked
+  const [boxedInShipment, setBoxedInShipment] = useState<{ sku: string; quantity: number }[] | null>(null);
+  useEffect(() => {
+    setBoxedInShipment(null);
+    if (!shipmentId) return;
+    let live = true;
+    api
+      .listShipmentBoxItems(shipmentId)
+      .then((items) => live && setBoxedInShipment(items))
+      .catch(() => live && setBoxedInShipment(null));
+    return () => {
+      live = false;
+    };
+  }, [shipmentId]);
   // Size and weight typed in at shipping time, for boxes sealed without them
   const [shipSize, setShipSize] = useState({ length: "", width: "", height: "", weight: "" });
   const [busy, setBusy] = useState<"store" | "ship" | null>(null);
@@ -67,6 +82,7 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
   }
 
   const shipment = shipments.find((s) => s.shipment_id === shipmentId) ?? null;
+  const fit = shipment && box ? shipmentFit(box.items, shipment, boxedInShipment) : null;
   const expiry = earliestExpiry(box);
   const open = box.status === "packed" || box.status === "stored";
   const shipExpiry = expiryAlert(box);
@@ -467,15 +483,35 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
                 onChange={(e) => setShipmentId(e.target.value)}
               >
                 <option value="">Choose an open shipment</option>
-                {shipments.map((s) => (
-                  <option key={s.shipment_id} value={s.shipment_id}>
-                    {s.shipment_id} · {s.name} · {s.destination?.warehouse_id ?? "FBA"} · {s.box_count} boxes
-                  </option>
-                ))}
+                {shipments.map((s) => {
+                  const wrong = notInShipment(box.items, s).length > 0;
+                  return (
+                    <option key={s.shipment_id} value={s.shipment_id} disabled={wrong}>
+                      {s.shipment_id} · {s.name} · {s.destination?.warehouse_id ?? "FBA"} · {s.box_count} boxes
+                      {wrong ? " · doesn’t include these products" : ""}
+                    </option>
+                  );
+                })}
               </select>
+              {shipments.length > 0 && shipments.every((s) => notInShipment(box.items, s).length > 0) && (
+                <p className="mt-2 text-sm font-semibold text-red-deep">
+                  No open shipment includes the products in this box.
+                </p>
+              )}
+              {fit && fit.rows.length > 0 && (
+                <ul className="mt-2 space-y-0.5 text-sm text-navy-soft">
+                  {fit.rows.map((r) => (
+                    <li key={r.sku} className={r.inBox > r.left ? "font-semibold text-red-deep" : ""}>
+                      <span className="font-mono text-xs">{r.sku}</span>: {r.planned} planned · {r.boxed} boxed ·{" "}
+                      {r.left} left · this box {r.inBox}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {fit && !fit.ok && <p className="mt-2 text-sm font-semibold text-red-deep">{fit.reason}.</p>}
               <button
                 className="btn-accent mt-3 w-full"
-                disabled={!shipment || busy !== null || (needsSize.length > 0 && !sizeTyped) || shipProblems.length > 0 || shipExpiry?.level === "expired"}
+                disabled={!shipment || busy !== null || (needsSize.length > 0 && !sizeTyped) || shipProblems.length > 0 || shipExpiry?.level === "expired" || (fit !== null && !fit.ok)}
                 onClick={ship}
               >
                 <Icon name="truck" />

@@ -12,6 +12,7 @@ import type {
 } from "../types";
 import { locationChangeCalls, moveCalls, removeFromShelfCalls, type ApiCall } from "./payloads";
 import { MODE } from "../mode";
+import { shipmentFit } from "../shipment-fit";
 import { boxTagStore } from "./box-tag-store";
 import { liveScanPower } from "./live";
 import { mockScanPower } from "./mock";
@@ -29,6 +30,8 @@ export interface ScanPowerSource {
   /** Creates one pack template with its SKUs and returns it. */
   createPackTemplate(template: NewPackTemplate): Promise<PackTemplate>;
   listOpenShipments(): Promise<AzShipment[]>;
+  /** Products already boxed in a shipment, per box item. */
+  listShipmentBoxItems(shipmentId: string): Promise<{ sku: string; quantity: number }[]>;
   /** What ScanPower has at one location, per SKU. */
   listLocationItems(locationId: string): Promise<LocationItem[]>;
   /** Every SKU at every location, or only the given SKU's locations. */
@@ -70,6 +73,9 @@ export const api = {
     if (!tag.length || !tag.width || !tag.height || !tag.weight) {
       throw new Error("Amazon needs the box size and weight before it can ship.");
     }
+    // Checked again here, with the latest boxes in the shipment, right before adding
+    const fit = shipmentFit(tag.items, shipment, await source.listShipmentBoxItems(shipment.shipment_id));
+    if (!fit.ok) throw new Error(`${fit.reason}.`);
     const boxId = await source.addBoxToShipment(tag, shipment);
 
     // The box is in the shipment now, so a failed location update must not hide that
@@ -128,6 +134,7 @@ function bind(s: ScanPowerSource): ScanPowerSource {
     listPackTemplateItems: s.listPackTemplateItems.bind(s),
     createPackTemplate: s.createPackTemplate.bind(s),
     listOpenShipments: s.listOpenShipments.bind(s),
+    listShipmentBoxItems: s.listShipmentBoxItems.bind(s),
     listLocationItems: s.listLocationItems.bind(s),
     listItemLocations: s.listItemLocations.bind(s),
     sendLocationCalls: s.sendLocationCalls.bind(s),

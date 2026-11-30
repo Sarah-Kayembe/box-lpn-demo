@@ -95,10 +95,26 @@ export const liveScanPower: ScanPowerSource = {
   async listOpenShipments() {
     const params = new URLSearchParams({ limit: "50" });
     if (SHIP_FROM_ID) params.set("ship_from_id", SHIP_FROM_ID);
-    const data = await call<{ az_shipments: AzShipment[] }>(`/v3/az-shipment?${params}`);
+    type Row = Omit<AzShipment, "items"> & { items?: { msku: string; quantity: number }[] | null };
+    const data = await call<{ az_shipments: Row[] }>(`/v3/az-shipment?${params}`);
     return data.az_shipments
       .filter((s) => s.status === "WORKING")
-      .map((s) => ({ ...s, box_count: s.box_count ?? 0 }));
+      .map((s) => ({
+        ...s,
+        box_count: s.box_count ?? 0,
+        // ScanPower names the plan's SKU msku
+        items: s.items ? s.items.map((i) => ({ sku: i.msku, quantity: i.quantity })) : null,
+      }));
+  },
+
+  async listShipmentBoxItems(shipmentId) {
+    const params = new URLSearchParams({ shipment_id: shipmentId, with_items: "true" });
+    type Box = { deleted?: string | null; items?: { sku: string; quantity: number; deleted?: string | null }[] | null };
+    const data = await call<{ boxes: Box[] }>(`/v3/az-box?${params}`);
+    return data.boxes
+      .filter((b) => !b.deleted)
+      .flatMap((b) => (b.items ?? []).filter((i) => !i.deleted))
+      .map(({ sku, quantity }) => ({ sku, quantity }));
   },
 
   async listLocationItems(locationId) {
