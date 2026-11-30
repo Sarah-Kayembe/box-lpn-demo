@@ -81,6 +81,15 @@ function apply(shelves: Shelves, call: ApiCall) {
 const pause = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 let nextBoxId = 5001;
 
+/** Products already boxed in each demo shipment; boxes added in the demo are added here. */
+const boxedInShipment: Record<string, { sku: string; quantity: number }[]> = {
+  FBA17XK2M9Q: [
+    { sku: "BTL-32-SAGE", quantity: 12 },
+    { sku: "BTL-32-BLUSH", quantity: 12 },
+    { sku: "TEA-GRN-20", quantity: 20 },
+  ],
+};
+
 /** Sample data with the same shapes as the ScanPower v3 API. */
 export const mockScanPower: ScanPowerSource = {
   async listInventory(search = "") {
@@ -149,9 +158,18 @@ export const mockScanPower: ScanPowerSource = {
     writeShelves(shelves);
   },
 
-  async addBoxToShipment(_tag, shipment) {
+  async listShipmentBoxItems(shipmentId) {
+    await pause();
+    return boxedInShipment[shipmentId] ?? [];
+  },
+
+  async addBoxToShipment(tag, shipment) {
     await pause(400);
     shipment.box_count += 1;
+    boxedInShipment[shipment.shipment_id] = [
+      ...(boxedInShipment[shipment.shipment_id] ?? []),
+      ...tag.items.map(({ sku, quantity }) => ({ sku, quantity })),
+    ];
     return String(nextBoxId++);
   },
 };
