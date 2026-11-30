@@ -6,8 +6,12 @@ import type { AzShipment, BoxTag, NewPackTemplate } from "../types";
  * demo shows is exactly what would be sent.
  */
 
-/** POST /v3/az-box */
+/**
+ * POST /v3/az-box. Like pack templates, ScanPower keeps shipment box sizes and
+ * weights in hundredths (1000 = 10 in, 1400 = 14 lb), so they're converted here.
+ */
 export function insertAzBoxBody(tag: BoxTag, shipment: AzShipment) {
+  const hundredths = (n: number | null) => (n == null ? null : toHundredths(n));
   return {
     boxes: [
       {
@@ -16,11 +20,11 @@ export function insertAzBoxBody(tag: BoxTag, shipment: AzShipment) {
         inbound_plan_id: shipment.inbound_plan_id,
         content_information_source: "BOX_CONTENT_PROVIDED",
         quantity: tag.items.reduce((sum, i) => sum + i.quantity, 0),
-        length: tag.length,
-        width: tag.width,
-        height: tag.height,
+        length: hundredths(tag.length),
+        width: hundredths(tag.width),
+        height: hundredths(tag.height),
         unit_of_measurement: tag.unit_of_measurement,
-        weight: tag.weight,
+        weight: hundredths(tag.weight),
         unit_of_weight: tag.unit_of_weight,
         print_box_label_quantity: 1,
       },
