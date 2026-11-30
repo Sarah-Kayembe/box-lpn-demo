@@ -161,6 +161,10 @@ export const liveScanPower: ScanPowerSource = {
     }
   },
 
+  async removeBoxFromShipment(shipmentBoxId) {
+    await call(`/v3/az-box/${encodeURIComponent(shipmentBoxId)}`, { method: "DELETE" });
+  },
+
   async addBoxToShipment(tag, shipment) {
     // Boxes packed before BoxTag kept the ASIN need it looked up; ScanPower requires it per item
     const items = await Promise.all(

@@ -122,7 +122,7 @@ export interface BoxTagItem {
 
 export interface BoxTagEvent {
   at: string;
-  type: "packed" | "stored" | "moved" | "shipped" | "label_printed" | "unpacked" | "measured";
+  type: "packed" | "stored" | "moved" | "shipped" | "label_printed" | "unpacked" | "measured" | "unshipped";
   note: string;
 }
 
@@ -139,6 +139,8 @@ export interface BoxTag {
   unit_of_weight: UnitOfWeight;
   location_id: string | null;
   shipment_id: string | null;
+  /** ScanPower's box ID inside the shipment, so the box can be taken out again */
+  shipment_box_id?: string | null;
   notes: string;
   packed_at: string;
   packed_by: string;
