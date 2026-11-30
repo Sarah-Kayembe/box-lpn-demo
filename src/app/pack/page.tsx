@@ -24,6 +24,10 @@ import {
   type MatchResult,
 } from "@/lib/pack-template-match";
 import Link from "next/link";
+import { PackCamera } from "@/components/PackCamera";
+import { canUseCamera } from "@/lib/barcode-reader";
+import { scanFeedback } from "@/lib/scan-feedback";
+import { useScannerKeys } from "@/lib/use-scanner-keys";
 import type { BoxTag, BoxTagItem, InventoryItem, NewPackTemplate, PackTemplate, UnitOfMeasurement } from "@/lib/types";
 
 type Line = BoxTagItem & { requiresExpiration: boolean };
@@ -57,16 +61,21 @@ export default function PackPage() {
   const [scanNotice, setScanNotice] = useState<
     | { kind: "box"; id: string; known: boolean }
     | { kind: "maybeBox"; sku: string; title: string; boxId: string; units: number }
+    | { kind: "notFound"; code: string }
     | null
   >(null);
   // A template the packer chose to link even though the weight is off
   const [acceptedId, setAcceptedId] = useState<string | null>(null);
+  const [cameraOn, setCameraOn] = useState(false);
+  // Checked after the page loads, since the server can't know about the camera
+  const [cameraAvailable, setCameraAvailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.listPackTemplates().then(setTemplates);
     api.listBoxTags().then(setBoxes).catch(() => {});
+    setCameraAvailable(canUseCamera());
     searchRef.current?.focus();
   }, []);
 
@@ -103,53 +112,95 @@ export default function PackPage() {
     setTimeout(() => setFlash(null), 600);
   }
 
-  /** Scanners type the code and press Enter. An exact UPC, FNSKU or SKU match adds one unit. */
-  function onScan(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key !== "Enter") return;
-    const code = search.trim().toUpperCase();
-
-    // A box label (its ID barcode, or the QR link to its page) is not a product
-    const boxId = code.match(/BT-\d+/)?.[0];
-    if (boxId) {
-      setScanNotice({ kind: "box", id: boxId, known: boxes.some((b) => b.box_tag_id === boxId) });
-      setSearch("");
-      return;
-    }
-
-    const exact = results.find(
+  /** The product a scanned code points to: an exact SKU, FNSKU, UPC or GTIN, or the only search result. */
+  function productFor(code: string, list: InventoryItem[]) {
+    const exact = list.find(
       (i) =>
         i.sku.toUpperCase() === code ||
         i.fnsku?.toUpperCase() === code ||
         matchesBarcode(code, [i.product.upc, ...(i.product.gtins ?? [])]),
     );
-    const only = results.length === 1 ? results[0] : null;
-    const match = exact ?? only;
-    if (match) {
-      addItem(match);
-      setSearch("");
-      // A single-SKU box label carries the product's FNSKU, so this may have been a whole box
-      const sealed =
-        match.fnsku?.toUpperCase() === code
-          ? boxes.find(
-              (b) =>
-                (b.status === "packed" || b.status === "stored") &&
-                b.items.length === 1 &&
-                b.items[0].sku === match.sku,
-            )
-          : undefined;
-      setScanNotice(
-        sealed
-          ? {
-              kind: "maybeBox",
-              sku: match.sku,
-              title: match.product.title,
-              boxId: sealed.box_tag_id,
-              units: sealed.items[0].quantity,
-            }
-          : null,
-      );
-    }
+    return exact ?? (list.length === 1 ? list[0] : null);
   }
+
+  /**
+   * Looks a scanned code up in inventory. Cameras often read a 12-digit UPC as
+   * 13 digits with a leading 0, so number codes are also tried without the
+   * extra zeros and at the usual UPC and GTIN lengths.
+   */
+  async function lookUp(code: string) {
+    const tries = [code];
+    if (/^\d{8,14}$/.test(code)) {
+      const bare = code.replace(/^0+/, "");
+      tries.push(bare, bare.padStart(12, "0"), bare.padStart(14, "0"));
+    }
+    for (const t of [...new Set(tries)]) {
+      const hit = productFor(t.toUpperCase(), await api.listInventory(t).catch(() => []));
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /**
+   * Handles one scan, from the scan box, a scanner anywhere on the page, or the
+   * camera. A box label adds nothing; a product adds one unit.
+   */
+  async function handleCode(raw: string, loaded?: InventoryItem[]) {
+    const code = raw.trim().toUpperCase();
+    if (!code) return;
+
+    // A box label (its ID barcode, or the QR link to its page) is not a product
+    const boxId = code.match(/BT-\d+/)?.[0];
+    if (boxId) {
+      setScanNotice({ kind: "box", id: boxId, known: boxes.some((b) => b.box_tag_id === boxId) });
+      scanFeedback("warn");
+      return;
+    }
+
+    // The scan box already has its search results; other scans look the code up
+    const match = loaded ? productFor(code, loaded) : await lookUp(raw.trim());
+    if (!match) {
+      if (!loaded) {
+        setScanNotice({ kind: "notFound", code: raw.trim() });
+        scanFeedback("warn");
+      }
+      return;
+    }
+    addItem(match);
+    scanFeedback();
+    // A single-SKU box label carries the product's FNSKU, so this may have been a whole box
+    const sealed =
+      match.fnsku?.toUpperCase() === code
+        ? boxes.find(
+            (b) =>
+              (b.status === "packed" || b.status === "stored") && b.items.length === 1 && b.items[0].sku === match.sku,
+          )
+        : undefined;
+    setScanNotice(
+      sealed
+        ? {
+            kind: "maybeBox",
+            sku: match.sku,
+            title: match.product.title,
+            boxId: sealed.box_tag_id,
+            units: sealed.items[0].quantity,
+          }
+        : null,
+    );
+  }
+
+  /** Scanners type the code into the scan box and press Enter. */
+  function onScan(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Enter") return;
+    const code = search;
+    const isBox = /BT-\d+/i.test(code);
+    const matched = isBox || productFor(code.trim().toUpperCase(), results);
+    if (matched) setSearch("");
+    handleCode(code, results);
+  }
+
+  // A scanner used while the cursor is somewhere else on the page still counts
+  useScannerKeys((code) => handleCode(code), "scan");
 
   /** Takes back the one unit a box-label scan added. */
   function undoOneUnit(sku: string) {
@@ -380,9 +431,18 @@ export default function PackPage() {
       <div className="grid gap-6 lg:grid-cols-[1fr_1.15fr]">
         {/* Inventory */}
         <section className="card min-w-0">
-          <label className="label" htmlFor="scan">
-            Scan or search inventory
-          </label>
+          <div className="flex items-end justify-between gap-3">
+            <label className="label" htmlFor="scan">
+              Scan or search inventory
+            </label>
+            {!cameraOn && cameraAvailable && (
+              <button className="btn-ghost btn-sm mb-1.5" onClick={() => setCameraOn(true)}>
+                <Icon name="camera" size={16} />
+                Use camera
+              </button>
+            )}
+          </div>
+          {cameraOn && <PackCamera onCode={(c) => handleCode(c)} onClose={() => setCameraOn(false)} />}
           <input
             id="scan"
             ref={searchRef}
@@ -393,6 +453,13 @@ export default function PackPage() {
             onKeyDown={onScan}
             autoComplete="off"
           />
+          {scanNotice?.kind === "notFound" && (
+            <div className="mt-3">
+              <Alert tone="error" title={`No product matches “${scanNotice.code}”`} onClose={() => setScanNotice(null)}>
+                Check that this product is in ScanPower, or search for it by name.
+              </Alert>
+            </div>
+          )}
           {scanNotice?.kind === "box" && (
             <div className="mt-3">
               <Alert tone="info" title={`That’s box ${scanNotice.id}`} onClose={() => setScanNotice(null)}>
