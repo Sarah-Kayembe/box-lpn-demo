@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "@/components/Alert";
 import { Toggle } from "@/components/Toggle";
 import { Required } from "@/components/Required";
-import { missingForShipping, sizeProblems, sizeWarnings } from "@/lib/box-size";
+import { measure, missingForShipping, sizeProblems, sizeWarnings, fieldNote } from "@/lib/box-size";
+import { MeasureInput } from "@/components/MeasureInput";
 import { daysText, daysUntil, TOO_CLOSE_DAYS } from "@/lib/expiry";
 import { BoxSizes } from "./BoxSizes";
 import { IS_DEMO } from "@/lib/mode";
@@ -104,6 +105,7 @@ export default function PackPage() {
           manufacturing_lot_code: null,
           image_url: inv.product.images?.[0] ?? null,
           asin: inv.product.asin ?? null,
+          unit_weight_lb: inv.product.weight_lb ?? null,
           requiresExpiration: Boolean(inv.product.requires_expiration),
         },
       ];
@@ -251,6 +253,7 @@ export default function PackPage() {
           manufacturing_lot_code: null,
           image_url: inv?.product.images?.[0] ?? null,
           asin: inv?.product.asin ?? null,
+          unit_weight_lb: inv?.product.weight_lb ?? null,
           requiresExpiration: Boolean(inv?.product.requires_expiration),
         });
       }
@@ -301,13 +304,17 @@ export default function PackPage() {
   }
 
 
-  const num = (v: string) => (v.trim() && !Number.isNaN(Number(v)) ? Number(v) : null);
+  // Sizes and weights outside the field limits don't count until they're fixed
+  const side = (v: string) => measure(v, "side");
+  const lb = (v: string) => measure(v, "weight");
+  const badField =
+    (["length", "width", "height"] as const).some((k) => fieldNote(dims[k], "side")) || !!fieldNote(weight, "weight");
 
   // Checked on every change, against the templates loaded when the page opened
   const match = useMemo(
     () =>
       matchPackTemplate(
-        { length: num(dims.length), width: num(dims.width), height: num(dims.height), weight: num(weight), items: lines },
+        { length: side(dims.length), width: side(dims.width), height: side(dims.height), weight: lb(weight), items: lines },
         templates,
       ),
     [dims, weight, lines, templates],
@@ -315,7 +322,7 @@ export default function PackPage() {
 
   // Templates holding exactly these products, offered before the size is typed
   const fits = templatesForProducts(lines, templates);
-  const dimsNow = [num(dims.length), num(dims.width), num(dims.height)];
+  const dimsNow = [side(dims.length), side(dims.width), side(dims.height)];
   const sizeTyped = dimsNow.every((n) => n !== null);
   const fitHere = sizeTyped
     ? fits.find((t) => sameSize(dimsNow as number[], [t.length, t.width, t.height]))
@@ -326,11 +333,11 @@ export default function PackPage() {
     pack_template_name: lines.length
       ? suggestTemplateName(lines)
       : `Box ${dims.length || "?"} × ${dims.width || "?"} × ${dims.height || "?"} in`,
-    length: num(dims.length) ?? 0,
-    width: num(dims.width) ?? 0,
-    height: num(dims.height) ?? 0,
+    length: side(dims.length) ?? 0,
+    width: side(dims.width) ?? 0,
+    height: side(dims.height) ?? 0,
     unit_of_measurement: unit,
-    weight: num(weight),
+    weight: lb(weight),
     unit_of_weight: "LB",
     items: lines.map((l) => ({ sku: l.sku, quantity: l.quantity })),
   };
@@ -362,25 +369,30 @@ export default function PackPage() {
   const shortDated = lines.filter((l) => l.expires && daysUntil(l.expires) >= 0 && daysUntil(l.expires) < TOO_CLOSE_DAYS);
 
   // Size and weight: problems stop sealing, warnings don't
-  const sizeNow = { length: num(dims.length), width: num(dims.width), height: num(dims.height), weight: num(weight) };
-  const sizeBlockers = sizeProblems(sizeNow, units);
+  const sizeNow = { length: side(dims.length), width: side(dims.width), height: side(dims.height), weight: lb(weight) };
+  // What the products weigh together, when every one has a known weight
+  const contentsLb = lines.every((l) => l.unit_weight_lb)
+    ? lines.reduce((sum, l) => sum + (l.unit_weight_lb ?? 0) * l.quantity, 0)
+    : null;
+  const sizeBlockers = sizeProblems(sizeNow, units, contentsLb);
   const sizeNotes = sizeWarnings(sizeNow, units);
   const sizeMissing = missingForShipping(sizeNow);
 
-  const blocked = missingExpiry.length > 0 || expired.length > 0 || sizeBlockers.length > 0;
+  const blocked = missingExpiry.length > 0 || expired.length > 0 || sizeBlockers.length > 0 || badField;
   const canSave = lines.length > 0 && !blocked && !saving;
 
   const hint = useMemo(() => {
     if (!lines.length) return "Scan or search for an item to start packing.";
     if (missingExpiry.length) return `Add an expiration date for ${missingExpiry.map((l) => l.title).join(", ")}.`;
     if (expired.length) return `${expired.map((l) => l.title).join(", ")} ${expired.length > 1 ? "have" : "has"} expired. Take it out of the box or fix the date.`;
+    if (badField) return "Fix the box size or weight marked in red.";
     if (sizeBlockers.length) return sizeBlockers[0];
     const ready = `${units} ${units === 1 ? "unit" : "units"} of ${lines.length} ${lines.length > 1 ? "products" : "product"}. Ready to seal.`;
     if (shortDated.length) {
       return `${ready} ${shortDated.map((l) => l.title).join(", ")} ${shortDated.length > 1 ? "have" : "has"} under ${TOO_CLOSE_DAYS} days left, too close for Amazon.`;
     }
     return ready;
-  }, [lines, missingExpiry, expired, shortDated, sizeBlockers, units]);
+  }, [lines, missingExpiry, expired, shortDated, sizeBlockers, badField, units]);
 
   async function seal() {
     setSaving(true);
@@ -395,6 +407,7 @@ export default function PackPage() {
           expires: l.expires,
           manufacturing_lot_code: l.manufacturing_lot_code,
           image_url: l.image_url ?? null,
+          unit_weight_lb: l.unit_weight_lb ?? null,
           asin: l.asin ?? null,
         })),
         pack_template_id:
@@ -403,11 +416,11 @@ export default function PackPage() {
             : match.kind === "weightOff" && acceptedId === match.template.pack_template_id
               ? acceptedId
               : templateId || null,
-        length: num(dims.length),
-        width: num(dims.width),
-        height: num(dims.height),
+        length: side(dims.length),
+        width: side(dims.width),
+        height: side(dims.height),
         unit_of_measurement: unit,
-        weight: num(weight),
+        weight: lb(weight),
         unit_of_weight: "LB",
         notes: notes.trim(),
       });
@@ -769,41 +782,27 @@ export default function PackPage() {
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <div className="grid grid-cols-3 gap-2 sm:col-span-2">
                   {(["length", "width", "height"] as const).map((k) => (
-                    <div key={k}>
-                      <label className="label" htmlFor={k}>
-                        {{ length: "Length", width: "Width", height: "Height" }[k]} (in)
-                      </label>
-                      <input
-                        id={k}
-                        inputMode="decimal"
-                        className="input"
-                        value={dims[k]}
-                        onChange={(e) => {
-                          setTemplateId("");
-                          setSizeId("");
-                          setDims((d) => ({ ...d, [k]: e.target.value }));
-                        }}
-                      />
-                    </div>
+                    <MeasureInput
+                      key={k}
+                      id={k}
+                      kind="side"
+                      label={`${{ length: "Length", width: "Width", height: "Height" }[k]} (in)`}
+                      value={dims[k]}
+                      onChange={(v) => {
+                        setTemplateId("");
+                        setSizeId("");
+                        setDims((d) => ({ ...d, [k]: v }));
+                      }}
+                    />
                   ))}
                 </div>
-                <div>
-                  <label className="label" htmlFor="weight">
-                    Weight (lb)
-                  </label>
-                  <input
-                    id="weight"
-                    inputMode="decimal"
-                    className="input"
-                    value={weight}
-                    onChange={(e) => setWeight(e.target.value)}
-                  />
-                  {fitHere?.weight != null && !num(weight) && (
+                <MeasureInput id="weight" kind="weight" label="Weight (lb)" value={weight} onChange={setWeight}>
+                  {fitHere?.weight != null && !weight.trim() && (
                     <p className="mt-1 text-xs font-semibold text-navy">
                       Weigh the box. “{fitHere.pack_template_name}” expects about {fitHere.weight} lb.
                     </p>
                   )}
-                </div>
+                </MeasureInput>
                 <div>
                   <label className="label" htmlFor="notes">
                     Notes <span className="font-normal text-navy-soft">(optional)</span>
@@ -839,7 +838,7 @@ export default function PackPage() {
                 match={match}
                 draft={newTemplate}
                 onSave={saveTemplate}
-                weight={num(weight)}
+                weight={lb(weight)}
                 acceptedId={acceptedId}
                 onAccept={setAcceptedId}
               />

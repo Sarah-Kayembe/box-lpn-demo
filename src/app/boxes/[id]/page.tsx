@@ -6,7 +6,8 @@ import { Alert } from "@/components/Alert";
 import { use, useEffect, useState } from "react";
 import { IS_DEMO } from "@/lib/mode";
 import { Required } from "@/components/Required";
-import { missingForShipping, sizeProblems, sizeWarnings } from "@/lib/box-size";
+import { measure, missingForShipping, sizeProblems, sizeWarnings } from "@/lib/box-size";
+import { MeasureInput } from "@/components/MeasureInput";
 import { daysText, expiryAlert, TOO_CLOSE_DAYS } from "@/lib/expiry";
 import { ProductThumb } from "@/components/ProductThumb";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -70,20 +71,22 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
   const open = box.status === "packed" || box.status === "stored";
   const shipExpiry = expiryAlert(box);
   const needsSize = missingForShipping(box);
-  const positive = (v: string) => v.trim() !== "" && Number(v) > 0;
-  const sizeTyped = (["length", "width", "height", "weight"] as const).every((k) => positive(shipSize[k]));
-  const sizeForWarnings = needsSize.length
-    ? {
-        length: Number(shipSize.length) || null,
-        width: Number(shipSize.width) || null,
-        height: Number(shipSize.height) || null,
-        weight: Number(shipSize.weight) || null,
-      }
-    : box;
+  const typedSize = {
+    length: measure(shipSize.length, "side"),
+    width: measure(shipSize.width, "side"),
+    height: measure(shipSize.height, "side"),
+    weight: measure(shipSize.weight, "weight"),
+  };
+  const sizeTyped = Object.values(typedSize).every((n) => n !== null);
+  const sizeForWarnings = needsSize.length ? typedSize : box;
+  // What the products weigh together, when every one has a known weight
+  const contentsLb = box.items.every((i) => i.unit_weight_lb)
+    ? box.items.reduce((sum, i) => sum + (i.unit_weight_lb ?? 0) * i.quantity, 0)
+    : null;
   const shipWarnings = sizeWarnings(sizeForWarnings, totalUnits(box));
   // Shown once the size is complete, so half-typed numbers don't flash errors
   const shipProblems =
-    missingForShipping(sizeForWarnings).length === 0 ? sizeProblems(sizeForWarnings, totalUnits(box)) : [];
+    missingForShipping(sizeForWarnings).length === 0 ? sizeProblems(sizeForWarnings, totalUnits(box), contentsLb) : [];
 
   // SKUs where ScanPower has fewer units at this location than the box holds
   const missing =
@@ -427,19 +430,16 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
                         ["weight", "Weight (lb)"],
                       ] as const
                     ).map(([k, label]) => (
-                      <div key={k}>
-                        <label className="label" htmlFor={`ship-${k}`}>
-                          {label}
-                          <Required />
-                        </label>
-                        <input
-                          id={`ship-${k}`}
-                          className="input bg-white"
-                          inputMode="decimal"
-                          value={shipSize[k]}
-                          onChange={(e) => setShipSize((sz) => ({ ...sz, [k]: e.target.value }))}
-                        />
-                      </div>
+                      <MeasureInput
+                        key={k}
+                        id={`ship-${k}`}
+                        kind={k === "weight" ? "weight" : "side"}
+                        label={label}
+                        required
+                        className="input bg-white"
+                        value={shipSize[k]}
+                        onChange={(v) => setShipSize((sz) => ({ ...sz, [k]: v }))}
+                      />
                     ))}
                   </div>
                 </div>

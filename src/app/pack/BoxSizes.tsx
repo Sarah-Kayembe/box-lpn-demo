@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { Icon } from "@/components/Icon";
 import { Required } from "@/components/Required";
-import { typoProblems } from "@/lib/box-size";
+import { fieldNote, measure } from "@/lib/box-size";
+import { MeasureInput } from "@/components/MeasureInput";
 import type { NewPackTemplate, PackTemplate } from "@/lib/types";
 
 /*
@@ -36,11 +37,13 @@ export function BoxSizes({
       )
     : sizes;
 
-  const num = (v: string) => (v.trim() && Number(v) > 0 ? Number(v) : null);
+  const num = (v: string) => measure(v, "side");
   const [l, w, h] = [num(form.length), num(form.width), num(form.height)];
   const suggested = l && w && h ? `Box ${l} × ${w} × ${h} in` : "";
-  const typos = typoProblems({ length: l, width: w, height: h, weight: num(form.weight) });
-  const ready = l && w && h && !busy && typos.length === 0;
+  const badField =
+    (["length", "width", "height"] as const).some((k) => fieldNote(form[k], "side")) ||
+    !!fieldNote(form.weight, "weight");
+  const ready = l && w && h && !busy && !badField;
 
   async function save() {
     if (!l || !w || !h) return;
@@ -53,7 +56,7 @@ export function BoxSizes({
         width: w,
         height: h,
         unit_of_measurement: "IN",
-        weight: num(form.weight),
+        weight: measure(form.weight, "weight"),
         unit_of_weight: "LB",
         items: [],
       });
@@ -132,19 +135,53 @@ export function BoxSizes({
         <h3 className="text-[15px] font-bold">Add a box size</h3>
         <p className="mt-0.5 text-sm text-navy-soft">Just the measurements. No products needed.</p>
         <div className="mt-3 grid grid-cols-3 gap-2">
-          {field("length", "Length (in)", true)}
-          {field("width", "Width (in)", true)}
-          {field("height", "Height (in)", true)}
+          <MeasureInput
+            id="size-length"
+            kind="side"
+            label="Length (in)"
+            required
+            value={form.length}
+            onChange={(v) => {
+              setSaved(null);
+              setForm((f) => ({ ...f, length: v }));
+            }}
+          />
+          <MeasureInput
+            id="size-width"
+            kind="side"
+            label="Width (in)"
+            required
+            value={form.width}
+            onChange={(v) => {
+              setSaved(null);
+              setForm((f) => ({ ...f, width: v }));
+            }}
+          />
+          <MeasureInput
+            id="size-height"
+            kind="side"
+            label="Height (in)"
+            required
+            value={form.height}
+            onChange={(v) => {
+              setSaved(null);
+              setForm((f) => ({ ...f, height: v }));
+            }}
+          />
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_2fr]">
-          {field("weight", "Weight (lb, optional)")}
+          <MeasureInput
+            id="size-weight"
+            kind="weight"
+            label="Weight (lb, optional)"
+            value={form.weight}
+            onChange={(v) => {
+              setSaved(null);
+              setForm((f) => ({ ...f, weight: v }));
+            }}
+          />
           {field("name", "Name (optional)")}
         </div>
-        {typos.map((t) => (
-          <p key={t} className="mt-3 text-sm font-semibold text-red-deep">
-            {t}
-          </p>
-        ))}
         <button className="btn-primary mt-4 w-full" disabled={!ready} onClick={save}>
           <Icon name="plus" size={18} />
           {busy ? "Saving…" : "Save box size"}
