@@ -1,5 +1,17 @@
 import type { AzShipment, BoxTag, InventoryItem, Location, PackTemplate, PackTemplateItem } from "./types";
 
+/** Demo unit weights in pounds, for the "lighter than its contents" check. */
+const UNIT_LB: Record<string, number> = {
+  "BTL-32-SAGE": 0.8,
+  "BTL-32-BLUSH": 0.8,
+  "TEA-GRN-20": 0.15,
+  "GUM-VITC-60": 0.3,
+  "PUZ-1000-LH": 1.4,
+  "MUG-CER-12": 0.9,
+  "SOAP-LAV-3": 0.75,
+  "NBK-A5-DOT": 0.6,
+};
+
 /* Sample data shaped like ScanPower v3 responses. Product names are made up. */
 
 export const SHIP_FROM_ID = "sf-portland-01";
@@ -145,6 +157,7 @@ export function seedBoxTags(): BoxTag[] {
   ];
 }
 
+
 function item(
   sku: string,
   fnsku: string,
@@ -164,6 +177,7 @@ function item(
       title,
       upc,
       requires_expiration: requiresExpiration,
+      weight_lb: UNIT_LB[sku] ?? null,
       images: [`/products/${sku.toLowerCase()}.svg`],
     },
   };

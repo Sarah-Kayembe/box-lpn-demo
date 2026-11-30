@@ -21,7 +21,34 @@ export interface RawInventoryItem {
     gtins?: string[] | null;
     images?: string[] | null;
     expiration_required?: boolean | null;
+    weight?: RawWeight | RawWeight[] | null;
   } | null;
+}
+
+type RawWeight = { value: number; unit?: string | null };
+
+const POUNDS_PER: Record<string, number> = {
+  lb: 1,
+  lbs: 1,
+  pound: 1,
+  pounds: 1,
+  oz: 1 / 16,
+  ounce: 1 / 16,
+  ounces: 1 / 16,
+  kg: 2.20462,
+  kilogram: 2.20462,
+  kilograms: 2.20462,
+  g: 0.00220462,
+  gram: 0.00220462,
+  grams: 0.00220462,
+};
+
+/** A product's weight in pounds, or null when it's missing or in a unit BoxTag doesn't know. */
+export function weightInPounds(raw: RawWeight | RawWeight[] | null | undefined) {
+  const w = Array.isArray(raw) ? raw[0] : raw;
+  if (!w || typeof w.value !== "number") return null;
+  const per = POUNDS_PER[(w.unit ?? "").trim().toLowerCase()];
+  return per ? w.value * per : null;
 }
 
 /** Digits only, without leading zeros, so a 12-digit UPC equals its 14-digit GTIN. */
@@ -59,6 +86,7 @@ export function toInventoryItem(raw: RawInventoryItem): InventoryItem {
       gtins,
       images: raw.product?.images ?? [],
       requires_expiration: Boolean(raw.product?.expiration_required),
+      weight_lb: weightInPounds(raw.product?.weight),
     },
   };
 }
