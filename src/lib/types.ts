@@ -90,6 +90,8 @@ export interface AzShipment {
   name: string;
   destination?: { warehouse_id?: string };
   box_count: number;
+  /** The shipment's plan: which products, and how many of each */
+  items?: { sku: string; quantity: number }[] | null;
 }
 
 /*

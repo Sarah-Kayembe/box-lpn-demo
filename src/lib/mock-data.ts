@@ -68,6 +68,12 @@ export const shipments: AzShipment[] = [
     name: "November restock",
     destination: { warehouse_id: "BOS7" },
     box_count: 3,
+    items: [
+      { sku: "BTL-32-SAGE", quantity: 36 },
+      { sku: "BTL-32-BLUSH", quantity: 36 },
+      { sku: "TEA-GRN-20", quantity: 60 },
+      { sku: "GUM-VITC-60", quantity: 24 },
+    ],
   },
   {
     shipment_id: "FBA17XK3P4L",
@@ -79,6 +85,11 @@ export const shipments: AzShipment[] = [
     name: "Holiday toys",
     destination: { warehouse_id: "ABE8" },
     box_count: 0,
+    items: [
+      { sku: "TOY-DINO-6", quantity: 30 },
+      { sku: "PUZ-1000-LH", quantity: 20 },
+      { sku: "CRY-24-PAST", quantity: 40 },
+    ],
   },
 ];
 
