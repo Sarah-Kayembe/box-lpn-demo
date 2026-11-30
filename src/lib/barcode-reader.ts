@@ -6,20 +6,25 @@
  * Its .wasm file is served from this app (public/zxing), not from a CDN.
  */
 
+import type { BarcodeFormat } from "barcode-detector/ponyfill";
+
 export type BarcodeReader = { detect(source: HTMLVideoElement): Promise<{ rawValue: string }[]> };
 
-const FORMATS = ["code_128", "qr_code"];
+/** Box labels: the box ID (Code 128), the FNSKU (Code 128) and the QR link. */
+export const BOX_FORMATS = ["code_128", "qr_code"];
+/** Products: the maker's UPC or EAN, plus Amazon FNSKU stickers (Code 128). */
+export const PRODUCT_FORMATS = ["upc_a", "upc_e", "ean_13", "ean_8", "code_128", "qr_code"];
 
 type NativeCtor = (new (opts: { formats: string[] }) => BarcodeReader) & {
   getSupportedFormats?: () => Promise<string[]>;
 };
 
-export async function getBarcodeReader(): Promise<BarcodeReader> {
+export async function getBarcodeReader(formats: string[] = BOX_FORMATS): Promise<BarcodeReader> {
   const Native = (window as unknown as { BarcodeDetector?: NativeCtor }).BarcodeDetector;
   if (Native) {
     try {
       const supported = (await Native.getSupportedFormats?.()) ?? [];
-      if (FORMATS.every((f) => supported.includes(f))) return new Native({ formats: FORMATS });
+      if (formats.every((f) => supported.includes(f))) return new Native({ formats });
     } catch {
       /* fall back to the WebAssembly reader */
     }
@@ -31,7 +36,7 @@ export async function getBarcodeReader(): Promise<BarcodeReader> {
       locateFile: (path: string, prefix: string) => (path.endsWith(".wasm") ? `/zxing/${path}` : prefix + path),
     },
   });
-  return new BarcodeDetector({ formats: ["code_128", "qr_code"] });
+  return new BarcodeDetector({ formats: formats as BarcodeFormat[] });
 }
 
 /** True when the browser can use a camera at all. */
