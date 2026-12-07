@@ -1,4 +1,4 @@
-import type { AzShipment, InventoryItem, ItemLocation, Location, LocationItem, PackTemplate, PackTemplateItem } from "../types";
+import type { AzShipment, ContentSource, InventoryItem, ItemLocation, Location, LocationItem, PackTemplate, PackTemplateItem } from "../types";
 import type { ScanPowerSource } from "./client";
 import { inventorySearches, looksLikeFnsku, toInventoryItem, type RawInventoryItem } from "./scanpower-inventory";
 import { createPackTemplateBody, fromHundredths, insertAzBoxBody, mergeAzBoxItemsBody } from "./payloads";
@@ -31,6 +31,12 @@ function templateFromScanPower<T extends Pick<PackTemplate, "length" | "width" |
     height: fromHundredths(Number(t.height)),
     weight: t.weight == null ? null : fromHundredths(Number(t.weight)),
   };
+}
+
+/** ScanPower's name for a plan's content source, or null when it isn't one BoxTag knows. */
+function contentSourceOf(value: string | null | undefined): ContentSource | null {
+  const v = value?.toUpperCase();
+  return v === "BOX_CONTENT_PROVIDED" || v === "BARCODE_2D" || v === "MANUAL_PROCESS" ? v : null;
 }
 
 export const SHIP_FROM_ID = process.env.NEXT_PUBLIC_SCANPOWER_SHIP_FROM_ID ?? "";
@@ -95,7 +101,11 @@ export const liveScanPower: ScanPowerSource = {
   async listOpenShipments() {
     const params = new URLSearchParams({ limit: "50" });
     if (SHIP_FROM_ID) params.set("ship_from_id", SHIP_FROM_ID);
-    type Row = Omit<AzShipment, "items"> & { items?: { msku: string; quantity: number }[] | null };
+    type Row = Omit<AzShipment, "items" | "content_source"> & {
+      items?: { msku: string; quantity: number }[] | null;
+      content_information_source?: string | null;
+      box_content_information_source?: string | null;
+    };
     const data = await call<{ az_shipments: Row[] }>(`/v3/az-shipment?${params}`);
     return data.az_shipments
       .filter((s) => s.status === "WORKING")
@@ -104,6 +114,7 @@ export const liveScanPower: ScanPowerSource = {
         box_count: s.box_count ?? 0,
         // ScanPower names the plan's SKU msku
         items: s.items ? s.items.map((i) => ({ sku: i.msku, quantity: i.quantity })) : null,
+        content_source: contentSourceOf(s.content_information_source ?? s.box_content_information_source),
       }));
   },
 
