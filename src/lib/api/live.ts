@@ -1,6 +1,7 @@
 import type { AzShipment, ContentSource, InventoryItem, ItemLocation, Location, LocationItem, PackTemplate, PackTemplateItem } from "../types";
 import type { ScanPowerSource } from "./client";
 import { inventorySearches, looksLikeFnsku, toInventoryItem, type RawInventoryItem } from "./scanpower-inventory";
+import { goToSignIn } from "../current-user";
 import { createPackTemplateBody, fromHundredths, insertAzBoxBody, mergeAzBoxItemsBody } from "./payloads";
 
 /*
@@ -14,6 +15,10 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
+  if (res.status === 401) {
+    goToSignIn();
+    throw new Error("Your sign-in has ended. Please sign in again.");
+  }
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body?.errors?.length) {
     const message = body?.errors?.[0]?.message ?? `ScanPower returned ${res.status}`;
