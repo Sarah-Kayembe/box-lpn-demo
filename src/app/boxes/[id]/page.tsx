@@ -266,7 +266,7 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
             <dl className="mt-4 grid grid-cols-2 gap-3 rounded-[3px] border border-line bg-sky-wash p-4 text-sm sm:grid-cols-4">
               <Fact label="Size" value={formatDims(box)} />
               <Fact label="Weight" value={box.weight ? `${box.weight} lb` : "—"} />
-              <Fact label="Packed" value={formatDate(box.packed_at)} />
+              <Fact label="Packed" value={box.packed_by ? `${formatDate(box.packed_at)} by ${box.packed_by}` : formatDate(box.packed_at)} />
               <Fact label="Earliest expiry" value={expiry ? formatDate(expiry) : "—"} />
             </dl>
             {box.notes && <p className="mt-3 text-sm italic text-navy-soft">Note: {box.notes}</p>}

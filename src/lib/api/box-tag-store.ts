@@ -1,4 +1,5 @@
 import { seedBoxTags } from "../mock-data";
+import { currentUsername } from "../current-user";
 import { IS_DEMO, MODE } from "../mode";
 import type { AzShipment, BoxTag, Location, NewBoxTag } from "../types";
 
@@ -79,7 +80,7 @@ export const boxTagStore = {
       location_id: null,
       shipment_id: null,
       packed_at: now(),
-      packed_by: IS_DEMO ? "Demo user" : "",
+      packed_by: IS_DEMO ? "Demo user" : ((await currentUsername()) ?? ""),
       history: [{ at: now(), type: "packed", note: `Packed ${units} units` }],
     };
     write([...boxes, tag]);
