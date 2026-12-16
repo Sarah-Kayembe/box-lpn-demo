@@ -68,6 +68,7 @@ export const shipments: AzShipment[] = [
     name: "November restock",
     destination: { warehouse_id: "BOS7" },
     box_count: 3,
+    content_source: "BOX_CONTENT_PROVIDED",
     items: [
       { sku: "BTL-32-SAGE", quantity: 36 },
       { sku: "BTL-32-BLUSH", quantity: 36 },
@@ -89,6 +90,22 @@ export const shipments: AzShipment[] = [
       { sku: "TOY-DINO-6", quantity: 30 },
       { sku: "PUZ-1000-LH", quantity: 20 },
       { sku: "CRY-24-PAST", quantity: 40 },
+    ],
+  },
+  {
+    shipment_id: "FBA17XK4R8N",
+    plan_id: "plan-0940",
+    inbound_plan_id: "wf9c5e3a12-7d4f",
+    marketplace_id: "az-US",
+    ship_from_id: SHIP_FROM_ID,
+    status: "WORKING",
+    name: "Bottle top-up",
+    destination: { warehouse_id: "BDL2" },
+    box_count: 0,
+    content_source: "BARCODE_2D",
+    items: [
+      { sku: "BTL-32-SAGE", quantity: 24 },
+      { sku: "BTL-32-BLUSH", quantity: 24 },
     ],
   },
 ];

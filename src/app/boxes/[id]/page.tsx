@@ -8,7 +8,7 @@ import { IS_DEMO } from "@/lib/mode";
 import { Required } from "@/components/Required";
 import { measure, missingForShipping, sizeProblems, sizeWarnings } from "@/lib/box-size";
 import { MeasureInput } from "@/components/MeasureInput";
-import { notInShipment, shipmentFit } from "@/lib/shipment-fit";
+import { notInShipment, shipmentFit, wrongContentSource } from "@/lib/shipment-fit";
 import { daysText, expiryAlert, TOO_CLOSE_DAYS } from "@/lib/expiry";
 import { ProductThumb } from "@/components/ProductThumb";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -83,6 +83,9 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
 
   const shipment = shipments.find((s) => s.shipment_id === shipmentId) ?? null;
   const fit = shipment && box ? shipmentFit(box.items, shipment, boxedInShipment) : null;
+  /** Why a shipment can't take this box, in a few words, or null if it can. */
+  const whyNot = (s: AzShipment) =>
+    wrongContentSource(s) ?? (box && notInShipment(box.items, s).length > 0 ? "doesn’t include these products" : null);
   const expiry = earliestExpiry(box);
   const open = box.status === "packed" || box.status === "stored";
   const shipExpiry = expiryAlert(box);
@@ -266,7 +269,7 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
             <dl className="mt-4 grid grid-cols-2 gap-3 rounded-[3px] border border-line bg-sky-wash p-4 text-sm sm:grid-cols-4">
               <Fact label="Size" value={formatDims(box)} />
               <Fact label="Weight" value={box.weight ? `${box.weight} lb` : "—"} />
-              <Fact label="Packed" value={formatDate(box.packed_at)} />
+              <Fact label="Packed" value={box.packed_by ? `${formatDate(box.packed_at)} by ${box.packed_by}` : formatDate(box.packed_at)} />
               <Fact label="Earliest expiry" value={expiry ? formatDate(expiry) : "—"} />
             </dl>
             {box.notes && <p className="mt-3 text-sm italic text-navy-soft">Note: {box.notes}</p>}
@@ -499,18 +502,20 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
               >
                 <option value="">Choose an open shipment</option>
                 {shipments.map((s) => {
-                  const wrong = notInShipment(box.items, s).length > 0;
+                  const why = whyNot(s);
                   return (
-                    <option key={s.shipment_id} value={s.shipment_id} disabled={wrong}>
+                    <option key={s.shipment_id} value={s.shipment_id} disabled={why !== null}>
                       {s.shipment_id} · {s.name} · {s.destination?.warehouse_id ?? "FBA"} · {s.box_count} boxes
-                      {wrong ? " · doesn’t include these products" : ""}
+                      {why ? ` · ${why}` : ""}
                     </option>
                   );
                 })}
               </select>
-              {shipments.length > 0 && shipments.every((s) => notInShipment(box.items, s).length > 0) && (
+              {shipments.length > 0 && shipments.every((s) => whyNot(s) !== null) && (
                 <p className="mt-2 text-sm font-semibold text-red-deep">
-                  No open shipment includes the products in this box.
+                  {shipments.every((s) => wrongContentSource(s))
+                    ? "Every open shipment’s plan uses another content source. BoxTag boxes need a plan that uses box contents."
+                    : "No open shipment can take this box. It needs a plan with these products that uses box contents."}
                 </p>
               )}
               {fit && fit.rows.length > 0 && (

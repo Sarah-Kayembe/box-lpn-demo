@@ -92,7 +92,15 @@ export interface AzShipment {
   box_count: number;
   /** The shipment's plan: which products, and how many of each */
   items?: { sku: string; quantity: number }[] | null;
+  /**
+   * How the plan tells Amazon what's in each box. BoxTag sends box contents
+   * itself (BOX_CONTENT_PROVIDED), so it only fits plans that use that.
+   * Null when ScanPower didn't say.
+   */
+  content_source?: ContentSource | null;
 }
+
+export type ContentSource = "BOX_CONTENT_PROVIDED" | "BARCODE_2D" | "MANUAL_PROCESS";
 
 /*
  * BoxTag's own records. ScanPower boxes (/v3/az-box) always belong to a

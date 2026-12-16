@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { currentUsername, signOut } from "@/lib/current-user";
 import { IS_DEMO } from "@/lib/mode";
 import { ExpiryBell } from "./ExpiryBell";
 
@@ -15,6 +17,12 @@ const links = [
 
 export function AppHeader() {
   const pathname = usePathname();
+  const onLogin = pathname === "/login";
+  const [user, setUser] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!IS_DEMO && !onLogin) currentUsername().then(setUser);
+  }, [onLogin]);
 
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-white/90 backdrop-blur print:hidden">
@@ -24,30 +32,45 @@ export function AppHeader() {
           <span className="text-lg font-bold tracking-tight">BoxTag</span>
         </Link>
 
-        <nav className="flex flex-wrap gap-1 text-sm">
-          {links.map((link) => {
-            const active =
-              link.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(link.href);
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`rounded-full px-3.5 py-1.5 font-medium transition ${
-                  active
-                    ? "bg-sky-soft text-navy"
-                    : "text-navy-soft hover:bg-sky-wash"
-                }`}
-              >
-                {link.label}
-              </Link>
-            );
-          })}
-        </nav>
+        {!onLogin && (
+          <nav className="flex flex-wrap gap-1 text-sm">
+            {links.map((link) => {
+              const active =
+                link.href === "/"
+                  ? pathname === "/"
+                  : pathname.startsWith(link.href);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className={`rounded-full px-3.5 py-1.5 font-medium transition ${
+                    active
+                      ? "bg-sky-soft text-navy"
+                      : "text-navy-soft hover:bg-sky-wash"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
+          </nav>
+        )}
 
         <div className="ml-auto flex items-center gap-2">
-          <ExpiryBell />
+          {!onLogin && <ExpiryBell />}
+          {!IS_DEMO && user && (
+            <>
+              <span
+                className="text-sm font-semibold text-navy"
+                title="Signed in to ScanPower"
+              >
+                {user}
+              </span>
+              <button className="btn-ghost btn-sm" onClick={signOut}>
+                Sign out
+              </button>
+            </>
+          )}
           {IS_DEMO ? (
             <span className="inline-flex items-center rounded-full bg-butter px-3 py-1 text-[13px] font-bold text-white">
               Demo data
