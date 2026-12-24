@@ -70,7 +70,7 @@ export const boxTagStore = {
     return all().find((b) => b.box_tag_id === wanted) ?? null;
   },
 
-  async create(input: NewBoxTag) {
+  async create(input: NewBoxTag, sourceName?: string) {
     const boxes = all();
     const units = input.items.reduce((s, i) => s + i.quantity, 0);
     const tag: BoxTag = {
@@ -81,23 +81,33 @@ export const boxTagStore = {
       shipment_id: null,
       packed_at: now(),
       packed_by: IS_DEMO ? "Demo user" : ((await currentUsername()) ?? ""),
-      history: [{ at: now(), type: "packed", note: `Packed ${units} units` }],
+      source_location_id: input.source_location_id ?? null,
+      history: [
+        {
+          at: now(),
+          type: "packed",
+          note: `Packed ${units} units${input.source_location_id ? ` taken from ${sourceName ?? "a location"}` : ""}`,
+        },
+      ],
     };
     write([...boxes, tag]);
     return tag;
   },
 
-  async putAway(id: string, location: Location) {
+  async putAway(id: string, location: Location, movedFrom?: string) {
     return update(id, (b) => ({
       ...b,
       status: b.status === "shipped" ? b.status : "stored",
       location_id: location.location_id,
+      source_location_id: null,
       history: [
         ...b.history,
         {
           at: now(),
           type: b.location_id ? "moved" : "stored",
-          note: `${b.location_id ? "Moved to" : "Put away at"} ${location.location_name}`,
+          note: `${b.location_id ? "Moved to" : "Put away at"} ${location.location_name}${
+            movedFrom ? `, moved from ${movedFrom}` : ""
+          }`,
         },
       ],
     }));
@@ -132,6 +142,7 @@ export const boxTagStore = {
       ...b,
       status: "unpacked",
       location_id: null,
+      source_location_id: null,
       history: [...b.history, { at: now(), type: "unpacked", note }],
     }));
   },
@@ -143,6 +154,7 @@ export const boxTagStore = {
       shipment_id: shipment.shipment_id,
       shipment_box_id: boxId,
       location_id: null,
+      source_location_id: null,
       history: [
         ...b.history,
         {
