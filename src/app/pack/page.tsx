@@ -29,7 +29,8 @@ import { PackCamera } from "@/components/PackCamera";
 import { canUseCamera } from "@/lib/barcode-reader";
 import { scanFeedback } from "@/lib/scan-feedback";
 import { useScannerKeys } from "@/lib/use-scanner-keys";
-import type { BoxTag, BoxTagItem, InventoryItem, NewPackTemplate, PackTemplate, UnitOfMeasurement } from "@/lib/types";
+import type { BoxTag, BoxTagItem, InventoryItem, ItemLocation, Location, NewPackTemplate, PackTemplate, UnitOfMeasurement } from "@/lib/types";
+import { sourceChoices, shortAt } from "@/lib/pack-source";
 
 type Line = BoxTagItem & { requiresExpiration: boolean };
 
@@ -70,12 +71,18 @@ export default function PackPage() {
   const [cameraOn, setCameraOn] = useState(false);
   // Checked after the page loads, since the server can't know about the camera
   const [cameraAvailable, setCameraAvailable] = useState(false);
+  // Where the units are being taken from, e.g. the location a purchase order was received into
+  const [locations, setLocations] = useState<Location[]>([]);
+  const [stock, setStock] = useState<ItemLocation[]>([]);
+  const [sourceId, setSourceId] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.listPackTemplates().then(setTemplates);
     api.listBoxTags().then(setBoxes).catch(() => {});
+    api.listLocations().then(setLocations).catch(() => {});
+    api.listItemLocations().then(setStock).catch(() => {});
     setCameraAvailable(canUseCamera());
     searchRef.current?.focus();
   }, []);
@@ -300,6 +307,7 @@ export default function PackPage() {
     setNotes("");
     setTemplateId("");
     setApplied(null);
+    setSourceId("");
     setConfirmClear(false);
   }
 
@@ -378,7 +386,12 @@ export default function PackPage() {
   const sizeNotes = sizeWarnings(sizeNow, units);
   const sizeMissing = missingForShipping(sizeNow);
 
-  const blocked = missingExpiry.length > 0 || expired.length > 0 || sizeBlockers.length > 0 || badField;
+  const source = locations.find((l) => l.location_id === sourceId) ?? null;
+  const short = useMemo(() => (source ? shortAt(lines, stock, source.location_id) : []), [source, lines, stock]);
+  const choices = sourceChoices(lines, stock, locations);
+
+  const blocked =
+    missingExpiry.length > 0 || expired.length > 0 || sizeBlockers.length > 0 || badField || short.length > 0;
   const canSave = lines.length > 0 && !blocked && !saving;
 
   const hint = useMemo(() => {
@@ -386,13 +399,16 @@ export default function PackPage() {
     if (missingExpiry.length) return `Add an expiration date for ${missingExpiry.map((l) => l.title).join(", ")}.`;
     if (expired.length) return `${expired.map((l) => l.title).join(", ")} ${expired.length > 1 ? "have" : "has"} expired. Take it out of the box or fix the date.`;
     if (badField) return "Fix the box size or weight marked in red.";
+    if (short.length && source) {
+      return `${source.location_name} has only ${short.map((s) => `${s.have} of ${s.title}`).join(", ")}. Lower the quantity or take them from another location.`;
+    }
     if (sizeBlockers.length) return sizeBlockers[0];
     const ready = `${units} ${units === 1 ? "unit" : "units"} of ${lines.length} ${lines.length > 1 ? "products" : "product"}. Ready to seal.`;
     if (shortDated.length) {
       return `${ready} ${shortDated.map((l) => l.title).join(", ")} ${shortDated.length > 1 ? "have" : "has"} under ${TOO_CLOSE_DAYS} days left, too close for Amazon.`;
     }
     return ready;
-  }, [lines, missingExpiry, expired, shortDated, sizeBlockers, badField, units]);
+  }, [lines, missingExpiry, expired, shortDated, sizeBlockers, badField, units, short, source]);
 
   async function seal() {
     setSaving(true);
@@ -423,7 +439,8 @@ export default function PackPage() {
         weight: lb(weight),
         unit_of_weight: "LB",
         notes: notes.trim(),
-      });
+        source_location_id: source?.location_id ?? null,
+      }, source?.location_name);
       router.push(`/boxes/${tag.box_tag_id}/label?new=1`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the box");
@@ -663,6 +680,7 @@ export default function PackPage() {
                           <p className="text-xs text-navy-soft">
                             {l.sku} · {l.fnsku}
                           </p>
+                          {source && <StockAt line={l} stock={stock} location={source} />}
                         </div>
                         <QuantityPill
                           value={l.quantity}
@@ -725,6 +743,33 @@ export default function PackPage() {
                     </li>
                   ))}
                 </ul>
+              )}
+
+              {lines.length > 0 && locations.length > 0 && (
+                <div className="mt-6">
+                  <label className="text-[15px] font-bold" htmlFor="source">
+                    Taking items from <span className="font-normal text-navy-soft">(optional)</span>
+                  </label>
+                  <select
+                    id="source"
+                    className="input mt-1.5"
+                    value={sourceId}
+                    onChange={(e) => setSourceId(e.target.value)}
+                  >
+                    <option value="">Not from a location</option>
+                    {choices.map((c) => (
+                      <option key={c.location.location_id} value={c.location.location_id}>
+                        {c.location.location_name}
+                        {c.label ? ` · ${c.label}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1.5 text-sm text-navy-soft">
+                    {source
+                      ? `When you put the box away, its items move from ${source.location_name} to that location.`
+                      : "Choose where the items are now, such as where a purchase order was received. Putting the box away then moves them from there."}
+                  </p>
+                </div>
               )}
 
               <h3 className="mt-6 text-[15px] font-bold">Box size and weight</h3>
@@ -1111,4 +1156,23 @@ function SaveTemplateForm({
 function suggestTemplateName(lines: { quantity: number; title: string }[]) {
   const name = lines.map((l) => `${l.quantity} × ${l.title}`).join(" + ");
   return name.length > 80 ? `${name.slice(0, 78).trimEnd()}…` : name;
+}
+
+/** How many of a product the chosen location has, next to the product in the box. */
+function StockAt({ line, stock, location }: { line: Line; stock: ItemLocation[]; location: Location }) {
+  const have = stock
+    .filter((r) => r.location_id === location.location_id && r.sku === line.sku)
+    .reduce((sum, r) => sum + r.fulfillable, 0);
+  if (have >= line.quantity) {
+    return (
+      <p className="mt-0.5 text-xs font-semibold text-navy">
+        {have} at {location.location_name}
+      </p>
+    );
+  }
+  return (
+    <p className="mt-0.5 text-xs font-semibold text-red-deep">
+      {have ? `Only ${have}` : "None"} at {location.location_name}
+    </p>
+  );
 }

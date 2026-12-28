@@ -14,6 +14,7 @@ import { ProductThumb } from "@/components/ProductThumb";
 import { StatusBadge } from "@/components/StatusBadge";
 import { api } from "@/lib/api/client";
 import {
+  countedAt,
   insertAzBoxBody,
   locationChangeCalls,
   mergeAzBoxItemsBody,
@@ -29,6 +30,8 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
   const { box, setBox, locations, locationName, loading } = useBoxTag(id);
   const [shipments, setShipments] = useState<AzShipment[]>([]);
   const [locationId, setLocationId] = useState("");
+  // For a box packed without saying where its items came from: where they are now
+  const [fromId, setFromId] = useState("");
   const [shipmentId, setShipmentId] = useState("");
   // Products already boxed in the chosen shipment, loaded when it's picked
   const [boxedInShipment, setBoxedInShipment] = useState<{ sku: string; quantity: number }[] | null>(null);
@@ -132,9 +135,12 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
     if (!loc || !box) return;
     setBusy("store");
     try {
-      const updated = await api.putAway(box.box_tag_id, loc);
+      const fromLoc =
+        locations.find((l) => l.location_id === (box.location_id ? null : (box.source_location_id ?? fromId))) ?? null;
+      const updated = await api.putAway(box.box_tag_id, loc, fromLoc);
       setBox(updated);
       setLocationId("");
+      setFromId("");
       setMessage({
         at: "location",
         tone: "ok",
@@ -338,6 +344,11 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
                       See what’s there
                     </Link>
                   </div>
+                ) : box.source_location_id ? (
+                  <p className="mt-2 text-sm text-butter">
+                    Not put away yet. Its items are still counted at {locationName(box.source_location_id)}, where they
+                    were taken from.
+                  </p>
                 ) : (
                   <p className="mt-2 text-sm text-butter">Not put away yet</p>
                 )}
@@ -386,9 +397,32 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
                     {busy === "store" ? "Saving…" : "Save"}
                   </button>
                 </div>
+                {!box.location_id && !box.source_location_id && (
+                  <>
+                    <label className="label mt-3" htmlFor="from">
+                      Items are now at <span className="font-normal text-navy-soft">(optional)</span>
+                    </label>
+                    <select id="from" className="input" value={fromId} onChange={(e) => setFromId(e.target.value)}>
+                      <option value="">Not counted at a location yet</option>
+                      {locations
+                        .filter((l) => l.location_id !== locationId)
+                        .map((l) => (
+                          <option key={l.location_id} value={l.location_id}>
+                            {l.location_name}
+                          </option>
+                        ))}
+                    </select>
+                  </>
+                )}
                 {notice("location")}
                 <p className="mt-2 text-sm text-navy-soft">
-                  Saving also updates the counts in ScanPower.
+                  {box.location_id
+                    ? "Saving moves the box’s items in ScanPower too."
+                    : box.source_location_id
+                      ? `Saving moves the box’s items from ${locationName(box.source_location_id)} in ScanPower.`
+                      : fromId
+                        ? `Saving moves the box’s items from ${locationName(fromId)} in ScanPower.`
+                        : "Saving adds the box’s items to that location’s count in ScanPower."}
                 </p>
                 {IS_DEMO && locationId && (
                   <div className="mt-3">
@@ -400,7 +434,7 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
                     </button>
                     {showLocationCalls && (
                       <div className="mt-2 space-y-2 text-xs">
-                        {locationChangeCalls(box, locationId).map((c, n) => (
+                        {locationChangeCalls(box, locationId, countedAt(box) ?? (fromId || null)).map((c, n) => (
                           <Payload key={n} title={`${n + 1}. ${c.method} ${c.path}`} body={c.body} />
                         ))}
                       </div>
@@ -554,8 +588,8 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
                         title="2. PATCH /v3/az-box/items"
                         body={mergeAzBoxItemsBody(box, "<box_id from step 1>")}
                       />
-                      {box.location_id &&
-                        removeFromShelfCalls(box, box.location_id).map((c, n) => (
+                      {countedAt(box) &&
+                        removeFromShelfCalls(box, countedAt(box)!).map((c, n) => (
                           <Payload key={n} title={`${n + 3}. ${c.method} ${c.path} (take off this location)`} body={c.body} />
                         ))}
                     </div>
@@ -569,10 +603,12 @@ export default function BoxPage({ params }: { params: Promise<{ id: string }> })
             <UnpackBox
               boxId={box.box_tag_id}
               where={box.location_id ? (locationName(box.location_id) ?? null) : null}
+              takenFrom={!box.location_id && box.source_location_id ? (locationName(box.source_location_id) ?? null) : null}
               otherLocations={locations.filter((l) => l.location_id !== box.location_id)}
               busy={busy !== null}
               onUnpack={async (plan) => {
-                const where = box.location_id ? (locationName(box.location_id) ?? undefined) : undefined;
+                const at = countedAt(box);
+                const where = at ? (locationName(at) ?? undefined) : undefined;
                 const updated = await api.unpackBoxTag(box.box_tag_id, plan, where);
                 setBox(updated);
                 setMessage({
@@ -680,12 +716,15 @@ function TakeOutOfShipment({ boxId, onTakeOut }: { boxId: string; onTakeOut: () 
 function UnpackBox({
   boxId,
   where,
+  takenFrom = null,
   otherLocations,
   busy,
   onUnpack,
 }: {
   boxId: string;
   where: string | null;
+  /** For a box not put away yet: where its items were taken from, and are still counted */
+  takenFrom?: string | null;
   otherLocations: Location[];
   busy: boolean;
   onUnpack: (plan: UnpackPlan) => Promise<void>;
@@ -732,7 +771,9 @@ function UnpackBox({
       <p className="mt-1 text-sm text-navy-soft">
         {where
           ? "Use this when the box is opened and its items are taken out."
-          : "Use this if the box was sealed by mistake or opened before it was put away. Nothing changes in ScanPower."}{" "}
+          : takenFrom
+            ? `Use this if the box was sealed by mistake or opened before it was put away. Its items stay counted at ${takenFrom}, and nothing changes in ScanPower.`
+            : "Use this if the box was sealed by mistake or opened before it was put away. Nothing changes in ScanPower."}{" "}
         The box record is kept as Unpacked, with its history.
       </p>
 

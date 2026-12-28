@@ -146,6 +146,12 @@ export interface BoxTag {
   weight: number | null;
   unit_of_weight: UnitOfWeight;
   location_id: string | null;
+  /**
+   * Where the box's units were in ScanPower when it was packed, such as the
+   * location a purchase order was received into. Putting the box away moves
+   * them from here. Null when packing didn't take them from a location.
+   */
+  source_location_id?: string | null;
   shipment_id: string | null;
   /** ScanPower's box ID inside the shipment, so the box can be taken out again */
   shipment_box_id?: string | null;
@@ -166,4 +172,5 @@ export type NewBoxTag = Pick<
   | "weight"
   | "unit_of_weight"
   | "notes"
+  | "source_location_id"
 >;

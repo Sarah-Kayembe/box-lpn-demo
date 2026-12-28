@@ -39,7 +39,8 @@ function readShelves(): Shelves {
   } catch {
     /* fall through to the starting state */
   }
-  const shelves: Shelves = {};
+  // Stock received at the dock and not packed yet, so packing from a location can be tried
+  const shelves: Shelves = { "loc-dock-1": { "TEA-GRN-20": 40, "GUM-VITC-60": 24, "TOY-DINO-6": 30 } };
   for (const box of seedBoxTags()) {
     if (!box.location_id) continue;
     const shelf = (shelves[box.location_id] ??= {});

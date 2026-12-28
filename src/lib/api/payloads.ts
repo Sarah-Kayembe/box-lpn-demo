@@ -83,9 +83,22 @@ export function removeFromShelfCalls(tag: BoxTag, locationId: string): ApiCall[]
   }));
 }
 
-/** The calls a location change makes, whichever kind it is. */
-export function locationChangeCalls(tag: BoxTag, toId: string): ApiCall[] {
-  return tag.location_id ? moveCalls(tag, tag.location_id, toId) : putAwayCalls(tag, toId);
+/**
+ * Where ScanPower counts a box's units right now: the location it's stored at,
+ * or, before it's put away, the location its units were taken from.
+ */
+export function countedAt(tag: Pick<BoxTag, "location_id" | "source_location_id">) {
+  return tag.location_id ?? tag.source_location_id ?? null;
+}
+
+/**
+ * The calls a location change makes, whichever kind it is. Units already
+ * counted somewhere are moved from there; otherwise they're added. Putting a
+ * box away where its units already are changes nothing in ScanPower.
+ */
+export function locationChangeCalls(tag: BoxTag, toId: string, fromId = countedAt(tag)): ApiCall[] {
+  if (fromId === toId) return [];
+  return fromId ? moveCalls(tag, fromId, toId) : putAwayCalls(tag, toId);
 }
 
 /* ---------- Pack templates ---------- */

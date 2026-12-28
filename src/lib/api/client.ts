@@ -10,7 +10,7 @@ import type {
   ItemLocation,
   NewPackTemplate,
 } from "../types";
-import { locationChangeCalls, moveCalls, removeFromShelfCalls, type ApiCall } from "./payloads";
+import { countedAt, locationChangeCalls, moveCalls, removeFromShelfCalls, type ApiCall } from "./payloads";
 import { MODE } from "../mode";
 import { shipmentFit } from "../shipment-fit";
 import { boxTagStore } from "./box-tag-store";
@@ -53,15 +53,30 @@ export const api = {
 
   listBoxTags: () => boxTagStore.list(),
   getBoxTag: (id: string) => boxTagStore.get(id),
-  createBoxTag: (input: NewBoxTag) => boxTagStore.create(input),
-  /** Puts a box on a shelf (or moves it) and updates ScanPower's location inventory for every SKU in it. */
-  async putAway(id: string, location: Location) {
+  createBoxTag: (input: NewBoxTag, sourceName?: string) => boxTagStore.create(input, sourceName),
+  /**
+   * Puts a box at a location (or moves it) and updates ScanPower to match. Units
+   * already counted somewhere, or at `from` when the packer says where they
+   * are, are moved from there. Otherwise they're added at the new location.
+   */
+  async putAway(id: string, location: Location, from?: Location | null) {
     const tag = await boxTagStore.get(id);
     if (!tag) throw new Error(`Box ${id} was not found`);
     if (tag.status === "shipped") throw new Error(`Box ${id} is already in a shipment`);
     if (tag.status === "unpacked") throw new Error(`Box ${id} was unpacked`);
-    await source.sendLocationCalls(locationChangeCalls(tag, location.location_id));
-    return boxTagStore.putAway(id, location);
+    const fromId = from?.location_id ?? countedAt(tag);
+    if (!fromId && MODE === "live") {
+      // ScanPower only starts a product at a location by receiving it or moving it there
+      const there = await source.listLocationItems(location.location_id);
+      const notThere = tag.items.filter((i) => !there.some((t) => t.sku === i.sku)).map((i) => i.sku);
+      if (notThere.length) {
+        throw new Error(
+          `${location.location_name} doesn’t have ${notThere.join(", ")} yet, so ScanPower can’t add to it. Choose where the items are now under “Items are now at”, and BoxTag will move them here.`,
+        );
+      }
+    }
+    await source.sendLocationCalls(locationChangeCalls(tag, location.location_id, fromId));
+    return boxTagStore.putAway(id, location, from && !tag.location_id ? from.location_name : undefined);
   },
   markLabelPrinted: (id: string) => boxTagStore.markLabelPrinted(id),
   setBoxSize: (id: string, size: { length: number; width: number; height: number; weight: number }) =>
@@ -82,9 +97,10 @@ export const api = {
 
     // The box is in the shipment now, so a failed location update must not hide that
     let problem: string | undefined;
-    if (tag.location_id) {
+    const at = countedAt(tag);
+    if (at) {
       try {
-        await source.sendLocationCalls(removeFromShelfCalls(tag, tag.location_id));
+        await source.sendLocationCalls(removeFromShelfCalls(tag, at));
       } catch (e) {
         problem = e instanceof Error ? e.message : "ScanPower’s location count was not updated.";
       }
@@ -125,8 +141,15 @@ export const api = {
     if (tag.status === "shipped") throw new Error(`Box ${id} is in a shipment and can’t be unpacked here`);
     if (tag.status === "unpacked") throw new Error(`Box ${id} was already unpacked`);
 
-    if (!tag.location_id) return boxTagStore.unpack(id, "Unpacked before it was put away");
     const from = fromName ?? "its location";
+    if (!tag.location_id) {
+      return boxTagStore.unpack(
+        id,
+        tag.source_location_id
+          ? `Unpacked before it was put away. Its items stay counted at ${from}`
+          : "Unpacked before it was put away",
+      );
+    }
     if (plan.kind === "move") {
       await source.sendLocationCalls(moveCalls(tag, tag.location_id, plan.to.location_id));
       return boxTagStore.unpack(id, `Unpacked. It was at ${from}, and its items were moved to ${plan.to.location_name}`);
