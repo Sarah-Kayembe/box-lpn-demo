@@ -227,8 +227,8 @@ export default function PackPage() {
     if (!t) return;
     const before = { dims, weight };
     setDims({ length: String(t.length), width: String(t.width), height: String(t.height) });
-    // The weight comes from the scale, not the template; the hint under Weight says what to expect
-    setWeight("");
+    // Starts from the template's weight; the packer can change it after weighing
+    setWeight(t.weight != null ? String(t.weight) : "");
 
     const items = await api.listPackTemplateItems(id);
     const added = items.map(({ sku, quantity }) => ({ sku, quantity }));
@@ -619,15 +619,15 @@ export default function PackPage() {
                   ))}
                 </select>
                 <p className="mt-1.5 text-sm text-navy-soft">
-                  Templates from boxes you packed before. Fills in the products and size.
+                  Templates from boxes you packed before. Fills in the products, size and weight.
                 </p>
               </div>
               {applied && (
                 <div className="mt-3">
                   <Alert tone="info" title={`Template “${applied.name}” applied`} onClose={() => setApplied(null)}>
                     {applied.added.length
-                      ? `Added ${applied.added.reduce((sum, a) => sum + a.quantity, 0)} units and set the size. Weigh the box, and adjust anything that's different.`
-                      : "Set the size. Weigh the box."}
+                      ? `Added ${applied.added.reduce((sum, a) => sum + a.quantity, 0)} units and set the size and weight. Change anything that's different.`
+                      : "Set the size and weight. Change anything that's different."}
                     <span className="mt-1 flex flex-wrap gap-x-4">
                       {applied.added.length > 0 && (
                         <button className="font-bold text-navy underline underline-offset-2" onClick={keepSizeOnly}>
@@ -747,6 +747,7 @@ export default function PackPage() {
                           setTemplateId("");
                           setSizeId("");
                           setDims({ length: String(t.length), width: String(t.width), height: String(t.height) });
+                          if (t.weight != null) setWeight(String(t.weight));
                         }}
                       >
                         Use this size
